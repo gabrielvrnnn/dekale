@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cat, totals, CATS, isDone, rollDie, botHold, botCategory } from './rules.js';
+import { cat, totals, CATS, isDone, rollDie, botHold, botCategory, earnsPrime } from './rules.js';
 const s = (id, d) => cat(id).score(d);
 test('combinaisons', () => {
   assert.equal(s('n3', [3, 3, 1, 3, 6]), 9);
@@ -38,4 +38,12 @@ test('robot : parties complètes, niveau correct', () => {
     assert.equal(Object.keys(sc).length, CATS.length); sum += totals(sc).total;
   }
   console.log('moyenne du robot', sum / N); assert.ok(sum / N > 180);
+});
+test('prime de 100 par Yams supplémentaire', () => {
+  assert.equal(earnsPrime([4, 4, 4, 4, 4], { yams: 50 }), true);
+  assert.equal(earnsPrime([4, 4, 4, 4, 4], {}), false);
+  assert.equal(earnsPrime([4, 4, 4, 4, 4], { yams: 0 }), false);
+  assert.equal(earnsPrime([4, 4, 4, 4, 1], { yams: 50 }), false);
+  assert.equal(totals({ yams: 50, prime: 200 }).total, 250);
+  assert.equal(isDone(Object.fromEntries(CATS.map(c => [c.id, 0]))), true);
 });

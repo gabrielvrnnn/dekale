@@ -1,4 +1,4 @@
-import { UPPER, LOWER, CATS, cat, totals, isDone, rollDie, botHold, botCategory } from './rules.js';
+import { UPPER, LOWER, CATS, PRIME, earnsPrime, cat, totals, isDone, rollDie, botHold, botCategory } from './rules.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
@@ -90,7 +90,7 @@ function board() {
       disabled: !(active && mine && done === undefined), title: c.hint, 'data-k': c.id,
       'aria-label': `${c.name} : ${done ?? (pts === null ? 'libre' : pts + ' points possibles')}`,
       'aria-pressed': String(sel === c.id), onclick: () => { sel = sel === c.id ? null : c.id; render(); },
-    }, h('span', {}, c.name), h('b', {}, String(done ?? pts ?? '')));
+    }, h('span', {}, c.id === 'yams' && shown.scores.prime ? `Yams +${shown.scores.prime}` : c.name), h('b', {}, String(done ?? pts ?? '')));
   };
   const all = game.held.every(Boolean), left = 3 - game.rolls;
   const msg = rolling ? 'Les dés roulent…' : cur.bot ? `${cur.name} réfléchit…`
@@ -108,7 +108,7 @@ function board() {
       h('p', { class: 'say' }, msg),
       h('div', { class: 'dice' }, game.dice.map((v, i) => die(v, i, mine))),
       sel && active
-        ? h('button', { class: 'btn main', 'data-k': 'go', onclick: () => place(sel) }, `Inscrire ${cat(sel).score(game.dice)} en ${cat(sel).name}`)
+        ? h('button', { class: 'btn main', 'data-k': 'go', onclick: () => place(sel) }, `Inscrire ${cat(sel).score(game.dice)} en ${cat(sel).name}${earnsPrime(game.dice, cur.scores) ? ' + prime 100' : ''}`)
         : h('button', { class: 'btn main', 'data-k': 'go', disabled: !mine || rolling || !left || all, onclick: roll },
           !game.rolls ? 'Lancer les dés' : left ? `Relancer (${left} restant${left > 1 ? 's' : ''})` : 'Plus de lancer')));
 }
@@ -135,7 +135,10 @@ async function roll() {
 function place(id) {
   const p = game.players[game.turn], pts = cat(id).score(game.dice);
   if (p.scores[id] !== undefined || !game.rolls || rolling) return;
-  p.scores[id] = pts; say(`${p.name} inscrit ${pts} en ${cat(id).name}`);
+  const prime = earnsPrime(game.dice, p.scores);
+  p.scores[id] = pts;
+  if (prime) p.scores.prime = (p.scores.prime ?? 0) + 100;
+  say(`${p.name} inscrit ${pts} en ${cat(id).name}${prime ? ', plus 100 de prime' : ''}`);
   Object.assign(game, { turn: (game.turn + 1) % game.players.length, dice: [0, 0, 0, 0, 0], held: Array(5).fill(false), rolls: 0 });
   view = game.turn; sel = null; store('game', game);
   if (isOver(game)) saveBest();
@@ -151,7 +154,7 @@ function saveBest() {
 // Brelan et carré : selon les tables, on compte les 5 dés ou seulement les dés identiques.
 const range = min => [0, ...Array.from({ length: 31 - min }, (_, i) => i + min)];
 const FIXED = { full: 25, petite: 30, grande: 40, yams: 50 };
-const choices = id => id[0] === 'n' ? [0, 1, 2, 3, 4, 5].map(n => n * +id[1]) : FIXED[id] ? [0, FIXED[id]] : range({ brelan: 3, carre: 4 }[id] ?? 5);
+const choices = id => id === 'prime' ? Array.from({ length: 13 }, (_, i) => i * 100) : id[0] === 'n' ? [0, 1, 2, 3, 4, 5].map(n => n * +id[1]) : FIXED[id] ? [0, FIXED[id]] : range({ brelan: 3, carre: 4 }[id] ?? 5);
 
 function sheet() {
   app.className = 'wide';
@@ -168,7 +171,7 @@ function sheet() {
     h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), h('span', {}, missing ? 'Touche une case' : 'Feuille complète'), h('button', { class: 'link', onclick: rules }, 'Règles')),
     h('div', { class: 'pad' }, h('table', {},
       h('thead', {}, h('tr', {}, h('td', {}), ps.map(p => h('th', { scope: 'col' }, p.name)))),
-      h('tbody', {}, rows(UPPER), line('Sous-total', t => t.upper), line('Bonus dès 63', t => t.bonus), rows(LOWER), line('Total', t => t.total, 'total')))),
+      h('tbody', {}, rows(UPPER), line('Sous-total', t => t.upper), line('Bonus dès 63', t => t.bonus), rows(LOWER), rows([PRIME]), line('Total', t => t.total, 'total')))),
     !missing && h('button', { class: 'btn main', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'));
   app.querySelector('.pad').scrollLeft = x;
 }
@@ -180,7 +183,7 @@ function pick(i, c) {
     say(`${p.name}, ${c.name} : ${v ?? 'effacé'}. Total ${totals(p.scores).total}`);
   };
   open(`${c.name}, ${p.name}`, h('p', {}, c.hint),
-    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur), onclick: () => set(v) }, v ? String(v) : 'Barré (0)'))),
+    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur), onclick: () => set(v) }, v ? String(v) : c.id === 'prime' ? 'Aucune (0)' : 'Barré (0)'))),
     cur !== undefined && h('button', { class: 'link', onclick: () => set(undefined) }, 'Effacer la case'));
 }
 async function bot() {
@@ -220,7 +223,7 @@ function open(title, ...kids) {
 function rules() {
   open('Règles',
     h('p', {}, 'À ton tour, lance les cinq dés jusqu’à trois fois en gardant ceux que tu veux. Inscris ensuite le résultat dans une case libre, même si elle vaut zéro.'),
-    h('dl', {}, CATS.flatMap(c => [h('dt', {}, c.name), h('dd', {}, c.hint)]), h('dt', {}, 'Bonus'), h('dd', {}, '+35 dès 63 points dans la colonne des chiffres')),
+    h('dl', {}, [...CATS, PRIME].flatMap(c => [h('dt', {}, c.name), h('dd', {}, c.hint)]), h('dt', {}, 'Bonus'), h('dd', {}, '+35 dès 63 points dans la colonne des chiffres')),
     mode === 'dice' && h('p', {}, 'Au clavier : 1 à 5 pour garder un dé, L pour lancer.'));
 }
 function records() {

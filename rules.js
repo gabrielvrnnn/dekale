@@ -18,11 +18,14 @@ export const LOWER = [
   { id: 'chance', name: 'Chance', hint: 'Total des dés', score: sum, par: 22 },
 ];
 export const CATS = [...UPPER, ...LOWER];
+// Prime facultative : elle ne compte pas parmi les 13 cases à remplir.
+export const PRIME = { id: 'prime', name: 'Prime Yams', hint: '+100 pour chaque Yams en plus du premier, si la case Yams vaut déjà 50' };
+export const earnsPrime = (d, s) => max(d) === 5 && s.yams === 50;
 export const cat = id => CATS.find(c => c.id === id);
 
 export function totals(s) {
   const add = l => l.reduce((t, c) => t + (s[c.id] ?? 0), 0);
-  const upper = add(UPPER), bonus = upper >= 63 ? 35 : 0, lower = add(LOWER);
+  const upper = add(UPPER), bonus = upper >= 63 ? 35 : 0, lower = add(LOWER) + (s.prime ?? 0);
   return { upper, bonus, lower, total: upper + bonus + lower };
 }
 export const isDone = s => CATS.every(c => s[c.id] !== undefined);
