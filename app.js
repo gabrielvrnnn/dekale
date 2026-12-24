@@ -157,7 +157,7 @@ const FIXED = { full: 25, petite: 30, grande: 40, yams: 50 };
 const choices = id => id === 'prime' ? Array.from({ length: 13 }, (_, i) => i * 100) : id[0] === 'n' ? [0, 1, 2, 3, 4, 5].map(n => n * +id[1]) : FIXED[id] ? [0, FIXED[id]] : range({ brelan: 3, carre: 4 }[id] ?? 5);
 
 function sheet() {
-  app.className = 'wide';
+  app.className = 'wide' + (game.players.length > 3 ? ' many' : '');
   const ps = game.players, all = ps.map(p => totals(p.scores));
   const rows = list => list.map(c => h('tr', {}, h('th', { scope: 'row' }, c.name), ps.map((p, i) => {
     const v = p.scores[c.id];
@@ -166,14 +166,14 @@ function sheet() {
   })));
   const line = (name, f, cls = '') => h('tr', { class: 'sum ' + cls }, h('th', { scope: 'row' }, name), all.map(t => h('td', {}, String(f(t)))));
   const missing = ps.reduce((n, p) => n + CATS.filter(c => p.scores[c.id] === undefined).length, 0);
-  const x = app.querySelector('.pad')?.scrollLeft ?? 0;
+  const { scrollLeft: x = 0, scrollTop: y = 0 } = app.querySelector('.pad') ?? {};
   draw(
-    h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), h('span', {}, missing ? 'Touche une case' : 'Feuille complète'), h('button', { class: 'link', onclick: rules }, 'Règles')),
+    h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), missing ? h('span', {}, 'Touche une case')
+      : h('button', { class: 'btn main small', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'), h('button', { class: 'link', onclick: rules }, 'Règles')),
     h('div', { class: 'pad' }, h('table', {},
       h('thead', {}, h('tr', {}, h('td', {}), ps.map(p => h('th', { scope: 'col' }, p.name)))),
-      h('tbody', {}, rows(UPPER), line('Sous-total', t => t.upper), line('Bonus dès 63', t => t.bonus), rows(LOWER), rows([PRIME]), line('Total', t => t.total, 'total')))),
-    !missing && h('button', { class: 'btn main', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'));
-  app.querySelector('.pad').scrollLeft = x;
+      h('tbody', {}, rows(UPPER), line('Bonus +35', t => t.bonus ? '+35' : `${t.upper}/63`), rows(LOWER), rows([PRIME]), line('Total', t => t.total, 'total')))));
+  app.querySelector('.pad').scrollTo(x, y);
 }
 function pick(i, c) {
   const p = game.players[i], cur = p.scores[c.id];
