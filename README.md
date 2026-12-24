@@ -6,7 +6,7 @@ Un jeu de Yams original, en français, à jouer dans le navigateur.
 
 - Feuille de score pour jouer avec de vrais dés : on remplit les cases, bonus et totaux se calculent seuls
 - Ou partie avec les dés de l'appli, seul, à plusieurs ou contre un robot
-- Scores masqués jusqu'à la fin, si on veut du suspense
+- Bouton pour masquer le total pendant la partie
 - Historique des parties et statistiques par joueur
 - Écran allumé pendant la partie
 - De 1 à 6 joueurs sur le même écran

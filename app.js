@@ -22,7 +22,7 @@ function h(tag, props = {}, ...kids) {
 let setup = load('setup', [{ name: 'Joueur 1', bot: false }, { name: 'Joueur 2', bot: false }]);
 let mode = load('mode', 'sheet'); // 'sheet' : vrais dés, on note les scores. 'dice' : dés de l'appli.
 let game = load('game', null);
-let mask = load('mask', false); // scores cachés jusqu'à la fin
+let mask = load('mask', false); // totaux cachés pendant la partie
 let review = false; // relecture de la feuille après la fin
 let screen = 'home', view = 0, sel = null, rolling = false, session = 0;
 
@@ -52,15 +52,12 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 addEventListener('pointerup', keepAwake);
 
-// ---- Scores masqués ----
+// ---- Total masqué ----
 const setMask = v => { mask = v; store('mask', v); render(); };
 const EYE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
 function eye() {
-  const b = h('button', { class: 'eye', 'data-k': 'eye', 'aria-label': mask ? 'Afficher les scores' : 'Masquer les scores', onclick: () => {
-    if (!mask) return setMask(true);
-    open('Afficher les scores ?', h('p', {}, 'Tout le monde verra les points avant la fin de la partie.'),
-      h('button', { class: 'btn main wide', onclick: () => { dlg.close(); setMask(false); } }, 'Afficher'));
-  } });
+  const b = h('button', { class: 'eye', 'data-k': 'eye', title: mask ? 'Afficher le total' : 'Masquer le total',
+    'aria-label': mask ? 'Afficher le total' : 'Masquer le total', onclick: () => setMask(!mask) });
   b.innerHTML = EYE + (mask ? '<path d="M4 20 20 4"/>' : '') + '</svg>';
   return b;
 }
@@ -84,8 +81,6 @@ function home() {
       } }, 'Robot'),
       setup.length > 1 && h('button', { 'aria-label': `Retirer ${p.name || 'ce joueur'}`, onclick: () => { setup.splice(i, 1); saveSetup(); home(); } }, '×'))),
       setup.length < 6 && h('button', { class: 'link', onclick: () => { setup.push({ name: 'Joueur ' + (setup.length + 1), bot: false }); saveSetup(); home(); } }, 'Ajouter un joueur')),
-    h('button', { class: 'switch', role: 'switch', 'aria-checked': String(mask), 'data-k': 'mask', onclick: () => setMask(!mask) },
-      h('span', {}, 'Masquer les scores jusqu’à la fin'), h('i', {})),
     h('div', { class: 'stack' },
       live && h('button', { class: 'btn main', onclick: () => enter() }, 'Reprendre la partie'),
       h('button', { class: 'btn' + (live ? '' : ' main'), onclick: start }, live ? 'Nouvelle partie' : 'Jouer'),
@@ -124,9 +119,9 @@ function board() {
     return h('button', {
       class: `cell${done === undefined ? ' open' : ''}${pts ? ' good' : ''}${sel === c.id && active ? ' sel' : ''}`,
       disabled: !(active && mine && done === undefined), title: c.hint, 'data-k': c.id,
-      'aria-label': `${c.name} : ${(done !== undefined && mask ? 'remplie' : done) ?? (pts === null ? 'libre' : pts + ' points possibles')}`,
+      'aria-label': `${c.name} : ${done ?? (pts === null ? 'libre' : pts + ' points possibles')}`,
       'aria-pressed': String(sel === c.id), onclick: () => { sel = sel === c.id ? null : c.id; render(); },
-    }, h('span', {}, c.id === 'yams' && shown.scores.prime && !mask ? `Yams +${shown.scores.prime}` : c.name), h('b', {}, String(done !== undefined && mask ? '•' : done ?? pts ?? '')));
+    }, h('span', {}, c.id === 'yams' && shown.scores.prime ? `Yams +${shown.scores.prime}` : c.name), h('b', {}, String(done ?? pts ?? '')));
   };
   const all = game.held.every(Boolean), left = 3 - game.rolls;
   const msg = rolling ? 'Les dés roulent…' : cur.bot ? `${cur.name} réfléchit…`
@@ -138,7 +133,7 @@ function board() {
       class: 'tab' + (i === game.turn ? ' turn' : ''), 'aria-pressed': String(i === view), 'data-k': 't' + i, onclick: () => { view = i; sel = null; render(); },
     }, h('span', {}, p.name), h('b', {}, mask ? '•••' : String(totals(p.scores).total))))),
     h('div', { class: 'sheet' },
-      h('div', {}, UPPER.map(cell), h('div', { class: 'cell bonus' }, h('span', {}, 'Bonus +35'), h('b', {}, mask ? '•' : t.bonus ? '+35' : `${t.upper}/63`))),
+      h('div', {}, UPPER.map(cell), h('div', { class: 'cell bonus' }, h('span', {}, 'Bonus +35'), h('b', {}, t.bonus ? '+35' : `${t.upper}/63`))),
       h('div', {}, LOWER.map(cell))),
     h('div', { class: 'tray' },
       h('p', { class: 'say' }, msg),
@@ -174,7 +169,7 @@ function place(id) {
   const prime = earnsPrime(game.dice, p.scores);
   p.scores[id] = pts;
   if (prime) p.scores.prime = (p.scores.prime ?? 0) + 100;
-  say(mask ? `${p.name} a joué` : `${p.name} inscrit ${pts} en ${cat(id).name}${prime ? ', plus 100 de prime' : ''}`);
+  say(`${p.name} inscrit ${pts} en ${cat(id).name}${prime ? ', plus 100 de prime' : ''}`);
   Object.assign(game, { turn: (game.turn + 1) % game.players.length, dice: [0, 0, 0, 0, 0], held: Array(5).fill(false), rolls: 0 });
   view = game.turn; sel = null; store('game', game);
   if (isOver(game)) saveBest();
@@ -196,8 +191,8 @@ function sheet() {
   const hide = mask && !review, ps = game.players, all = ps.map(p => totals(p.scores));
   const rows = list => list.map(c => h('tr', {}, h('th', { scope: 'row' }, c.name), ps.map((p, i) => {
     const v = p.scores[c.id];
-    return h('td', {}, h('button', { disabled: review, class: 'slot' + (v === undefined ? '' : v || hide ? ' full' : ' zero'), 'data-k': `s${i}${c.id}`,
-      'aria-label': `${c.name}, ${p.name} : ${v === undefined ? 'à remplir' : hide ? 'remplie' : v}`, onclick: () => pick(i, c) }, v !== undefined && hide ? '•' : String(v ?? '')));
+    return h('td', {}, h('button', { disabled: review, class: 'slot' + (v === undefined ? '' : v ? ' full' : ' zero'), 'data-k': `s${i}${c.id}`,
+      'aria-label': `${c.name}, ${p.name} : ${v ?? 'à remplir'}`, onclick: () => pick(i, c) }, String(v ?? '')));
   })));
   const line = (name, f, cls = '') => h('tr', { class: 'sum ' + cls }, h('th', { scope: 'row' }, name), all.map(t => h('td', {}, String(f(t)))));
   const missing = ps.reduce((n, p) => n + CATS.filter(c => p.scores[c.id] === undefined).length, 0);
@@ -208,7 +203,7 @@ function sheet() {
       : h('button', { class: 'btn main small', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'), h('div', { class: 'tools' }, missing > 0 && !review && eye(), h('button', { class: 'link', onclick: rules }, 'Règles'))),
     h('div', { class: 'pad' }, h('table', {},
       h('thead', {}, h('tr', {}, h('td', {}), ps.map(p => h('th', { scope: 'col' }, p.name)))),
-      h('tbody', {}, rows(UPPER), line('Bonus +35', t => hide ? '•' : t.bonus ? '+35' : `${t.upper}/63`), rows(LOWER), rows([PRIME]), line('Total', t => hide ? '•••' : t.total, 'total')))));
+      h('tbody', {}, rows(UPPER), line('Bonus +35', t => t.bonus ? '+35' : `${t.upper}/63`), rows(LOWER), rows([PRIME]), line('Total', t => hide ? '•••' : t.total, 'total')))));
   app.querySelector('.pad').scrollTo(x, y);
 }
 function pick(i, c) {
@@ -216,10 +211,10 @@ function pick(i, c) {
   const set = v => {
     if (v === undefined) delete p.scores[c.id]; else p.scores[c.id] = v;
     store('game', game); dlg.close(); render();
-    say(mask ? `${p.name}, ${c.name} : ${v === undefined ? 'effacé' : 'noté'}` : `${p.name}, ${c.name} : ${v ?? 'effacé'}. Total ${totals(p.scores).total}`);
+    say(`${p.name}, ${c.name} : ${v ?? 'effacé'}.${mask ? '' : ` Total ${totals(p.scores).total}`}`);
   };
-  open(`${c.name}, ${p.name}`, h('p', {}, mask && cur !== undefined ? 'Case déjà remplie. Choisis une valeur pour la remplacer.' : c.hint),
-    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur && !mask), onclick: () => set(v) }, v ? String(v) : c.id === 'prime' ? 'Aucune (0)' : 'Barré (0)'))),
+  open(`${c.name}, ${p.name}`, h('p', {}, c.hint),
+    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur), onclick: () => set(v) }, v ? String(v) : c.id === 'prime' ? 'Aucune (0)' : 'Barré (0)'))),
     cur !== undefined && h('button', { class: 'link', onclick: () => set(undefined) }, 'Effacer la case'));
 }
 async function bot() {
