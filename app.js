@@ -18,29 +18,32 @@ function h(tag, props = {}, ...kids) {
   return e;
 }
 
-let setup = load('setup', [{ name: 'Joueur 1', bot: false }, { name: 'Robot', bot: true }]);
+let setup = load('setup', [{ name: 'Joueur 1', bot: false }, { name: 'Joueur 2', bot: false }]);
+let mode = load('mode', 'sheet'); // 'sheet' : vrais dés, on note les scores. 'dice' : dés de l'appli.
 let game = load('game', null);
 let screen = 'home', view = 0, sel = null, rolling = false, session = 0;
 
 function draw(...kids) {
   const k = document.activeElement?.dataset?.k;
-  app.replaceChildren(...kids);
+  app.replaceChildren(...kids.filter(Boolean));
   if (k) app.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true });
 }
-const render = () => screen === 'home' ? home() : isDone(game.players.at(-1).scores) ? end() : board();
+const isOver = g => g.mode === 'sheet' ? !!g.closed : isDone(g.players.at(-1).scores);
+const render = () => screen === 'home' ? home() : isOver(game) ? end() : game.mode === 'sheet' ? sheet() : board();
 const say = t => { $('#live').textContent = t; };
 
 // ---- Accueil ----
 function home() {
   app.className = 'home';
-  const live = game && !isDone(game.players.at(-1).scores);
+  const live = game && !isOver(game);
   const saveSetup = () => store('setup', setup);
   draw(
     h('h1', { class: 'logo', 'aria-label': 'Dékalé' }, [...'Dékalé'].map(c => h('span', { 'aria-hidden': 'true' }, c))),
-    h('p', {}, 'Cinq dés, trois lancers, treize cases. À plusieurs sur le même écran ou contre le robot.'),
+    h('div', { class: 'modes' }, [['sheet', 'Nos vrais dés', 'On note juste les scores'], ['dice', 'Dés de l’appli', 'Le jeu lance pour nous']].map(([id, t, sub]) =>
+      h('button', { 'aria-pressed': String(mode === id), 'data-k': 'm' + id, onclick: () => { mode = id; store('mode', id); home(); } }, h('b', {}, t), h('span', {}, sub)))),
     h('div', { class: 'players' }, setup.map((p, i) => h('div', { class: 'player' },
       h('input', { value: p.name, maxlength: 14, 'aria-label': `Nom du joueur ${i + 1}`, 'data-k': 'n' + i, oninput: e => { p.name = e.target.value; saveSetup(); } }),
-      h('button', { 'aria-pressed': String(p.bot), 'data-k': 'b' + i, onclick: () => {
+      mode === 'dice' && h('button', { 'aria-pressed': String(p.bot), 'data-k': 'b' + i, onclick: () => {
         p.bot = !p.bot;
         if (p.bot && /^Joueur \d$/.test(p.name)) p.name = 'Robot'; else if (!p.bot && p.name === 'Robot') p.name = 'Joueur ' + (i + 1);
         saveSetup(); home();
@@ -54,7 +57,8 @@ function home() {
 }
 function start() {
   game = {
-    players: setup.map((p, i) => ({ name: p.name.trim() || 'Joueur ' + (i + 1), bot: p.bot, scores: {} })),
+    mode,
+    players: setup.map((p, i) => ({ name: p.name.trim() || 'Joueur ' + (i + 1), bot: mode === 'dice' && p.bot, scores: {} })),
     turn: 0, dice: [0, 0, 0, 0, 0], held: Array(5).fill(false), rolls: 0,
   };
   store('game', game); enter();
@@ -134,14 +138,53 @@ function place(id) {
   p.scores[id] = pts; say(`${p.name} inscrit ${pts} en ${cat(id).name}`);
   Object.assign(game, { turn: (game.turn + 1) % game.players.length, dice: [0, 0, 0, 0, 0], held: Array(5).fill(false), rolls: 0 });
   view = game.turn; sel = null; store('game', game);
-  if (isDone(game.players.at(-1).scores)) {
-    const day = new Date().toLocaleDateString('fr-FR');
-    store('best', [...load('best', []), ...game.players.filter(q => !q.bot).map(q => ({ name: q.name, total: totals(q.scores).total, day }))]
-      .sort((a, b) => b.total - a.total).slice(0, 10));
-  }
+  if (isOver(game)) saveBest();
   render(); bot();
 }
+function saveBest() {
+  const day = new Date().toLocaleDateString('fr-FR');
+  store('best', [...load('best', []), ...game.players.filter(q => !q.bot).map(q => ({ name: q.name, total: totals(q.scores).total, day }))]
+    .sort((a, b) => b.total - a.total).slice(0, 10));
+}
+
+// ---- Feuille de score (vrais dés) ----
+// Brelan et carré : selon les tables, on compte les 5 dés ou seulement les dés identiques.
+const range = min => [0, ...Array.from({ length: 31 - min }, (_, i) => i + min)];
+const FIXED = { full: 25, petite: 30, grande: 40, yams: 50 };
+const choices = id => id[0] === 'n' ? [0, 1, 2, 3, 4, 5].map(n => n * +id[1]) : FIXED[id] ? [0, FIXED[id]] : range({ brelan: 3, carre: 4 }[id] ?? 5);
+
+function sheet() {
+  app.className = 'wide';
+  const ps = game.players, all = ps.map(p => totals(p.scores));
+  const rows = list => list.map(c => h('tr', {}, h('th', { scope: 'row' }, c.name), ps.map((p, i) => {
+    const v = p.scores[c.id];
+    return h('td', {}, h('button', { class: 'slot' + (v === undefined ? '' : v ? ' full' : ' zero'), 'data-k': `s${i}${c.id}`,
+      'aria-label': `${c.name}, ${p.name} : ${v ?? 'à remplir'}`, onclick: () => pick(i, c) }, String(v ?? '')));
+  })));
+  const line = (name, f, cls = '') => h('tr', { class: 'sum ' + cls }, h('th', { scope: 'row' }, name), all.map(t => h('td', {}, String(f(t)))));
+  const missing = ps.reduce((n, p) => n + CATS.filter(c => p.scores[c.id] === undefined).length, 0);
+  const x = app.querySelector('.pad')?.scrollLeft ?? 0;
+  draw(
+    h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), h('span', {}, missing ? 'Touche une case' : 'Feuille complète'), h('button', { class: 'link', onclick: rules }, 'Règles')),
+    h('div', { class: 'pad' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('td', {}), ps.map(p => h('th', { scope: 'col' }, p.name)))),
+      h('tbody', {}, rows(UPPER), line('Sous-total', t => t.upper), line('Bonus dès 63', t => t.bonus), rows(LOWER), line('Total', t => t.total, 'total')))),
+    !missing && h('button', { class: 'btn main', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'));
+  app.querySelector('.pad').scrollLeft = x;
+}
+function pick(i, c) {
+  const p = game.players[i], cur = p.scores[c.id];
+  const set = v => {
+    if (v === undefined) delete p.scores[c.id]; else p.scores[c.id] = v;
+    store('game', game); dlg.close(); render();
+    say(`${p.name}, ${c.name} : ${v ?? 'effacé'}. Total ${totals(p.scores).total}`);
+  };
+  open(`${c.name}, ${p.name}`, h('p', {}, c.hint),
+    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur), onclick: () => set(v) }, v ? String(v) : 'Barré (0)'))),
+    cur !== undefined && h('button', { class: 'link', onclick: () => set(undefined) }, 'Effacer la case'));
+}
 async function bot() {
+  if (game.mode === 'sheet') return;
   const s = session, p = game.players[game.turn];
   if (!p.bot || isDone(p.scores)) return;
   const ok = async ms => { await wait(ms); return s === session; };
@@ -171,14 +214,14 @@ function end() {
 
 // ---- Dialogues ----
 function open(title, ...kids) {
-  dlg.replaceChildren(h('h2', {}, title), ...kids, h('button', { class: 'btn main', style: 'width:100%', onclick: () => dlg.close() }, 'Fermer'));
+  dlg.replaceChildren(h('h2', {}, title), ...kids.filter(Boolean), h('button', { class: 'btn', style: 'width:100%', onclick: () => dlg.close() }, 'Fermer'));
   dlg.showModal();
 }
 function rules() {
   open('Règles',
     h('p', {}, 'À ton tour, lance les cinq dés jusqu’à trois fois en gardant ceux que tu veux. Inscris ensuite le résultat dans une case libre, même si elle vaut zéro.'),
     h('dl', {}, CATS.flatMap(c => [h('dt', {}, c.name), h('dd', {}, c.hint)]), h('dt', {}, 'Bonus'), h('dd', {}, '+35 dès 63 points dans la colonne des chiffres')),
-    h('p', {}, 'Au clavier : 1 à 5 pour garder un dé, L pour lancer.'));
+    mode === 'dice' && h('p', {}, 'Au clavier : 1 à 5 pour garder un dé, L pour lancer.'));
 }
 function records() {
   const b = load('best', []);
@@ -187,10 +230,10 @@ function records() {
     : h('p', {}, 'Termine une partie pour voir ton score ici.'));
 }
 addEventListener('keydown', e => {
-  if (screen !== 'game' || dlg.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (screen !== 'game' || game.mode === 'sheet' || dlg.open || e.ctrlKey || e.metaKey || e.altKey) return;
   if (/^[1-5]$/.test(e.key)) app.querySelector(`[data-k=d${e.key - 1}]`)?.click();
   if (e.key.toLowerCase() === 'l' && !sel) app.querySelector('[data-k=go]')?.click();
 });
 
 render();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { /* le jeu marche sans, mais pas hors ligne */ });
