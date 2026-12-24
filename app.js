@@ -1,4 +1,5 @@
 import { UPPER, LOWER, CATS, PRIME, earnsPrime, cat, totals, isDone, rollDie, botHold, botCategory } from './rules.js';
+import { playerStats, bestScores } from './stats.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
@@ -21,6 +22,8 @@ function h(tag, props = {}, ...kids) {
 let setup = load('setup', [{ name: 'Joueur 1', bot: false }, { name: 'Joueur 2', bot: false }]);
 let mode = load('mode', 'sheet'); // 'sheet' : vrais dés, on note les scores. 'dice' : dés de l'appli.
 let game = load('game', null);
+let mask = load('mask', false); // scores cachés jusqu'à la fin
+let review = false; // relecture de la feuille après la fin
 let screen = 'home', view = 0, sel = null, rolling = false, session = 0;
 
 function draw(...kids) {
@@ -29,7 +32,38 @@ function draw(...kids) {
   if (k) app.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true });
 }
 const isOver = g => g.mode === 'sheet' ? !!g.closed : isDone(g.players.at(-1).scores);
-const render = () => screen === 'home' ? home() : isOver(game) ? end() : game.mode === 'sheet' ? sheet() : board();
+const render = () => { keepAwake(); paint(); };
+const paint = () => screen === 'home' ? home() : review ? sheet() : isOver(game) ? end() : game.mode === 'sheet' ? sheet() : board();
+
+// ---- Écran allumé pendant la partie ----
+let lock = null, asking = false;
+async function keepAwake() {
+  const want = () => screen === 'game' && !isOver(game) && document.visibilityState === 'visible';
+  if (!want()) { lock?.release(); lock = null; return; }
+  if (lock || asking || !navigator.wakeLock) return;
+  asking = true;
+  try {
+    const l = await navigator.wakeLock.request('screen');
+    l.addEventListener('release', () => { if (lock === l) lock = null; });
+    if (want()) lock = l; else l.release();
+  } catch { /* refusé (économie d'énergie) : on réessaie au prochain toucher */ }
+  asking = false;
+}
+document.addEventListener('visibilitychange', keepAwake);
+addEventListener('pointerup', keepAwake);
+
+// ---- Scores masqués ----
+const setMask = v => { mask = v; store('mask', v); render(); };
+const EYE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+function eye() {
+  const b = h('button', { class: 'eye', 'data-k': 'eye', 'aria-label': mask ? 'Afficher les scores' : 'Masquer les scores', onclick: () => {
+    if (!mask) return setMask(true);
+    open('Afficher les scores ?', h('p', {}, 'Tout le monde verra les points avant la fin de la partie.'),
+      h('button', { class: 'btn main wide', onclick: () => { dlg.close(); setMask(false); } }, 'Afficher'));
+  } });
+  b.innerHTML = EYE + (mask ? '<path d="M4 20 20 4"/>' : '') + '</svg>';
+  return b;
+}
 const say = t => { $('#live').textContent = t; };
 
 // ---- Accueil ----
@@ -50,10 +84,12 @@ function home() {
       } }, 'Robot'),
       setup.length > 1 && h('button', { 'aria-label': `Retirer ${p.name || 'ce joueur'}`, onclick: () => { setup.splice(i, 1); saveSetup(); home(); } }, '×'))),
       setup.length < 6 && h('button', { class: 'link', onclick: () => { setup.push({ name: 'Joueur ' + (setup.length + 1), bot: false }); saveSetup(); home(); } }, 'Ajouter un joueur')),
+    h('button', { class: 'switch', role: 'switch', 'aria-checked': String(mask), 'data-k': 'mask', onclick: () => setMask(!mask) },
+      h('span', {}, 'Masquer les scores jusqu’à la fin'), h('i', {})),
     h('div', { class: 'stack' },
       live && h('button', { class: 'btn main', onclick: () => enter() }, 'Reprendre la partie'),
       h('button', { class: 'btn' + (live ? '' : ' main'), onclick: start }, live ? 'Nouvelle partie' : 'Jouer'),
-      h('div', { class: 'row' }, h('button', { class: 'link', onclick: rules }, 'Règles'), h('button', { class: 'link', onclick: records }, 'Meilleurs scores'))));
+      h('div', { class: 'row' }, h('button', { class: 'link', onclick: rules }, 'Règles'), h('button', { class: 'link', onclick: records }, 'Historique et stats'))));
 }
 function start() {
   game = {
@@ -63,8 +99,8 @@ function start() {
   };
   store('game', game); enter();
 }
-function enter() { screen = 'game'; view = game.turn; sel = null; session++; render(); bot(); }
-function leave() { screen = 'home'; session++; rolling = false; render(); }
+function enter() { screen = 'game'; review = false; view = game.turn; sel = null; session++; render(); bot(); }
+function leave() { screen = 'home'; review = false; session++; rolling = false; render(); }
 
 // ---- Partie ----
 const PIPS = { 0: [], 1: [4], 2: [2, 6], 3: [2, 4, 6], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
@@ -88,21 +124,21 @@ function board() {
     return h('button', {
       class: `cell${done === undefined ? ' open' : ''}${pts ? ' good' : ''}${sel === c.id && active ? ' sel' : ''}`,
       disabled: !(active && mine && done === undefined), title: c.hint, 'data-k': c.id,
-      'aria-label': `${c.name} : ${done ?? (pts === null ? 'libre' : pts + ' points possibles')}`,
+      'aria-label': `${c.name} : ${(done !== undefined && mask ? 'remplie' : done) ?? (pts === null ? 'libre' : pts + ' points possibles')}`,
       'aria-pressed': String(sel === c.id), onclick: () => { sel = sel === c.id ? null : c.id; render(); },
-    }, h('span', {}, c.id === 'yams' && shown.scores.prime ? `Yams +${shown.scores.prime}` : c.name), h('b', {}, String(done ?? pts ?? '')));
+    }, h('span', {}, c.id === 'yams' && shown.scores.prime && !mask ? `Yams +${shown.scores.prime}` : c.name), h('b', {}, String(done !== undefined && mask ? '•' : done ?? pts ?? '')));
   };
   const all = game.held.every(Boolean), left = 3 - game.rolls;
   const msg = rolling ? 'Les dés roulent…' : cur.bot ? `${cur.name} réfléchit…`
     : !game.rolls ? `À toi, ${cur.name}` : left ? 'Touche les dés à garder, ou choisis une case' : 'Choisis une case';
   draw(
     h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Quitter'),
-      h('span', {}, `Tour ${Math.min(13, Object.keys(cur.scores).length + 1)} sur 13`), h('button', { class: 'link', onclick: rules }, 'Règles')),
+      h('span', {}, `Tour ${Math.min(13, Object.keys(cur.scores).length + 1)} sur 13`), h('div', { class: 'tools' }, eye(), h('button', { class: 'link', onclick: rules }, 'Règles'))),
     h('div', { class: 'tabs' }, game.players.map((p, i) => h('button', {
       class: 'tab' + (i === game.turn ? ' turn' : ''), 'aria-pressed': String(i === view), 'data-k': 't' + i, onclick: () => { view = i; sel = null; render(); },
-    }, h('span', {}, p.name), h('b', {}, String(totals(p.scores).total))))),
+    }, h('span', {}, p.name), h('b', {}, mask ? '•••' : String(totals(p.scores).total))))),
     h('div', { class: 'sheet' },
-      h('div', {}, UPPER.map(cell), h('div', { class: 'cell bonus' }, h('span', {}, 'Bonus +35'), h('b', {}, t.bonus ? '+35' : `${t.upper}/63`))),
+      h('div', {}, UPPER.map(cell), h('div', { class: 'cell bonus' }, h('span', {}, 'Bonus +35'), h('b', {}, mask ? '•' : t.bonus ? '+35' : `${t.upper}/63`))),
       h('div', {}, LOWER.map(cell))),
     h('div', { class: 'tray' },
       h('p', { class: 'say' }, msg),
@@ -138,16 +174,15 @@ function place(id) {
   const prime = earnsPrime(game.dice, p.scores);
   p.scores[id] = pts;
   if (prime) p.scores.prime = (p.scores.prime ?? 0) + 100;
-  say(`${p.name} inscrit ${pts} en ${cat(id).name}${prime ? ', plus 100 de prime' : ''}`);
+  say(mask ? `${p.name} a joué` : `${p.name} inscrit ${pts} en ${cat(id).name}${prime ? ', plus 100 de prime' : ''}`);
   Object.assign(game, { turn: (game.turn + 1) % game.players.length, dice: [0, 0, 0, 0, 0], held: Array(5).fill(false), rolls: 0 });
   view = game.turn; sel = null; store('game', game);
   if (isOver(game)) saveBest();
   render(); bot();
 }
 function saveBest() {
-  const day = new Date().toLocaleDateString('fr-FR');
-  store('best', [...load('best', []), ...game.players.filter(q => !q.bot).map(q => ({ name: q.name, total: totals(q.scores).total, day }))]
-    .sort((a, b) => b.total - a.total).slice(0, 10));
+  const players = game.players.map(p => ({ name: p.name, bot: p.bot, total: totals(p.scores).total }));
+  store('history', [...load('history', []), { t: Date.now(), mode: game.mode ?? 'dice', players }].slice(-500));
 }
 
 // ---- Feuille de score (vrais dés) ----
@@ -158,21 +193,22 @@ const choices = id => id === 'prime' ? Array.from({ length: 13 }, (_, i) => i * 
 
 function sheet() {
   app.className = 'wide' + (game.players.length > 3 ? ' many' : '');
-  const ps = game.players, all = ps.map(p => totals(p.scores));
+  const hide = mask && !review, ps = game.players, all = ps.map(p => totals(p.scores));
   const rows = list => list.map(c => h('tr', {}, h('th', { scope: 'row' }, c.name), ps.map((p, i) => {
     const v = p.scores[c.id];
-    return h('td', {}, h('button', { class: 'slot' + (v === undefined ? '' : v ? ' full' : ' zero'), 'data-k': `s${i}${c.id}`,
-      'aria-label': `${c.name}, ${p.name} : ${v ?? 'à remplir'}`, onclick: () => pick(i, c) }, String(v ?? '')));
+    return h('td', {}, h('button', { disabled: review, class: 'slot' + (v === undefined ? '' : v || hide ? ' full' : ' zero'), 'data-k': `s${i}${c.id}`,
+      'aria-label': `${c.name}, ${p.name} : ${v === undefined ? 'à remplir' : hide ? 'remplie' : v}`, onclick: () => pick(i, c) }, v !== undefined && hide ? '•' : String(v ?? '')));
   })));
   const line = (name, f, cls = '') => h('tr', { class: 'sum ' + cls }, h('th', { scope: 'row' }, name), all.map(t => h('td', {}, String(f(t)))));
   const missing = ps.reduce((n, p) => n + CATS.filter(c => p.scores[c.id] === undefined).length, 0);
   const { scrollLeft: x = 0, scrollTop: y = 0 } = app.querySelector('.pad') ?? {};
   draw(
-    h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), missing ? h('span', {}, 'Touche une case')
-      : h('button', { class: 'btn main small', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'), h('button', { class: 'link', onclick: rules }, 'Règles')),
+    h('div', { class: 'top' }, h('button', { class: 'link', onclick: leave }, 'Accueil'), review ? h('button', { class: 'btn main small', onclick: () => { review = false; render(); } }, 'Voir le résultat')
+      : missing ? h('span', {}, 'Touche une case')
+      : h('button', { class: 'btn main small', onclick: () => { game.closed = true; store('game', game); saveBest(); render(); } }, 'Voir le résultat'), h('div', { class: 'tools' }, missing > 0 && !review && eye(), h('button', { class: 'link', onclick: rules }, 'Règles'))),
     h('div', { class: 'pad' }, h('table', {},
       h('thead', {}, h('tr', {}, h('td', {}), ps.map(p => h('th', { scope: 'col' }, p.name)))),
-      h('tbody', {}, rows(UPPER), line('Bonus +35', t => t.bonus ? '+35' : `${t.upper}/63`), rows(LOWER), rows([PRIME]), line('Total', t => t.total, 'total')))));
+      h('tbody', {}, rows(UPPER), line('Bonus +35', t => hide ? '•' : t.bonus ? '+35' : `${t.upper}/63`), rows(LOWER), rows([PRIME]), line('Total', t => hide ? '•••' : t.total, 'total')))));
   app.querySelector('.pad').scrollTo(x, y);
 }
 function pick(i, c) {
@@ -180,10 +216,10 @@ function pick(i, c) {
   const set = v => {
     if (v === undefined) delete p.scores[c.id]; else p.scores[c.id] = v;
     store('game', game); dlg.close(); render();
-    say(`${p.name}, ${c.name} : ${v ?? 'effacé'}. Total ${totals(p.scores).total}`);
+    say(mask ? `${p.name}, ${c.name} : ${v === undefined ? 'effacé' : 'noté'}` : `${p.name}, ${c.name} : ${v ?? 'effacé'}. Total ${totals(p.scores).total}`);
   };
-  open(`${c.name}, ${p.name}`, h('p', {}, c.hint),
-    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur), onclick: () => set(v) }, v ? String(v) : c.id === 'prime' ? 'Aucune (0)' : 'Barré (0)'))),
+  open(`${c.name}, ${p.name}`, h('p', {}, mask && cur !== undefined ? 'Case déjà remplie. Choisis une valeur pour la remplacer.' : c.hint),
+    h('div', { class: 'keys' }, choices(c.id).map(v => h('button', { 'aria-pressed': String(v === cur && !mask), onclick: () => set(v) }, v ? String(v) : c.id === 'prime' ? 'Aucune (0)' : 'Barré (0)'))),
     cur !== undefined && h('button', { class: 'link', onclick: () => set(undefined) }, 'Effacer la case'));
 }
 async function bot() {
@@ -212,7 +248,9 @@ function end() {
   draw(
     h('h1', {}, r.length === 1 ? `${r[0].total} points` : win.length > 1 ? 'Égalité !' : `Victoire : ${win[0].name}`),
     h('ol', { class: 'rank' }, r.map(p => h('li', {}, h('span', {}, p.name), h('b', {}, String(p.total))))),
-    h('div', { class: 'stack' }, h('button', { class: 'btn main', onclick: start }, 'Rejouer'), h('button', { class: 'btn', onclick: leave }, 'Accueil')));
+    h('div', { class: 'stack' }, h('button', { class: 'btn main', onclick: start }, 'Rejouer'),
+      game.mode === 'sheet' && h('button', { class: 'btn', onclick: () => { review = true; render(); } }, 'Revoir la feuille'),
+      h('button', { class: 'btn', onclick: records }, 'Historique et stats'), h('button', { class: 'btn', onclick: leave }, 'Accueil')));
 }
 
 // ---- Dialogues ----
@@ -227,10 +265,23 @@ function rules() {
     mode === 'dice' && h('p', {}, 'Au clavier : 1 à 5 pour garder un dé, L pour lancer.'));
 }
 function records() {
-  const b = load('best', []);
-  open('Meilleurs scores', b.length
-    ? h('ol', { class: 'rank', style: 'padding:0;margin-bottom:14px' }, b.map(x => h('li', {}, h('span', {}, `${x.name}, ${x.day}`), h('b', {}, String(x.total)))))
-    : h('p', {}, 'Termine une partie pour voir ton score ici.'));
+  const hist = load('history', []), stats = playerStats(hist), best = bestScores(hist, load('best', []));
+  if (!best.length && !hist.length) return open('Historique et stats', h('p', {}, 'Termine une partie pour la retrouver ici.'));
+  const date = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const remove = g => e => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Confirmer la suppression'; return; }
+    store('history', load('history', []).filter(x => x.t !== g.t)); dlg.close(); records();
+  };
+  open('Historique et stats',
+    stats.length > 0 && h('table', { class: 'stats' },
+      h('thead', {}, h('tr', {}, ['Joueur', 'Parties', 'Victoires', 'Moyenne', 'Record'].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, stats.map(p => h('tr', {}, h('th', { scope: 'row' }, p.name), [p.games, p.wins, p.average, p.best].map(v => h('td', {}, String(v))))))),
+    hist.length > 0 && h('h3', {}, 'Parties jouées'),
+    ...hist.slice(-30).reverse().map(g => h('details', { class: 'past' },
+      h('summary', {}, h('span', {}, date(g.t)), h('b', {}, [...g.players].sort((a, b) => b.total - a.total).map(p => `${p.name} ${p.total}`).join(', '))),
+      h('button', { class: 'link', onclick: remove(g) }, 'Supprimer cette partie'))),
+    h('h3', {}, 'Meilleurs scores'),
+    h('ol', { class: 'rank', style: 'padding:0;margin-bottom:14px' }, best.map(x => h('li', {}, h('span', {}, `${x.name}, ${x.day}`), h('b', {}, String(x.total))))));
 }
 addEventListener('keydown', e => {
   if (screen !== 'game' || game.mode === 'sheet' || dlg.open || e.ctrlKey || e.metaKey || e.altKey) return;

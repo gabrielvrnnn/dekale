@@ -1,6 +1,6 @@
 // Réseau d'abord (toujours la dernière version), cache en secours hors ligne.
 const CACHE = 'dekale-v1';
-const FILES = ['./', 'style.css', 'app.js', 'rules.js', 'icon.svg', 'icon.png', 'manifest.webmanifest'];
+const FILES = ['./', 'style.css', 'app.js', 'rules.js', 'stats.js', 'icon.svg', 'icon.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
